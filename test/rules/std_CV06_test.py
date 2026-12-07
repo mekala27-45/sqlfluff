@@ -85,15 +85,24 @@ def test__rules__CV06_description(
             "DELETE FROM t WHERE v = 29;SELECT v FROM t;",
             [[], [], [], [], []],
         ),
+        # Semicolons that don't end a statement stay where they are.
+        ("-- comment\n;;SELECT 17;", [[], [], [(17,)]]),
+        ("SELECT 17\n-- comment\n;\n;SELECT 29;", [[(17,)], [], [(29,)]]),
     ],
-    ids=["select", "insert", "delete"],
+    ids=["select", "insert", "delete", "leading", "repeated"],
 )
+@pytest.mark.parametrize("multiline_newline", [False, True])
 def test__rules__CV06_newline_preserves_execution(
-    sql: str, expected: list[list[tuple[int, ...]]], dialect: str
+    sql: str,
+    expected: list[list[tuple[int, ...]]],
+    dialect: str,
+    multiline_newline: bool,
 ) -> None:
     """Moving a terminator must not extend a line comment over the next SQL."""
     config = FluffConfig(
-        configs={"rules": {"convention.terminator": {"multiline_newline": True}}},
+        configs={
+            "rules": {"convention.terminator": {"multiline_newline": multiline_newline}}
+        },
         overrides={"dialect": dialect, "rules": "CV06", "templater": "raw"},
     )
     linter = Linter(config=config)

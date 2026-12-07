@@ -16,6 +16,7 @@ class SegmentMoveContext(NamedTuple):
     is_one_line: bool
     before_segment: Segments
     whitespace_deletions: Segments
+    first_code: Optional[BaseSegment]
 
 
 class Rule_CV06(BaseRule):
@@ -220,7 +221,11 @@ class Rule_CV06(BaseRule):
         # Don't mess with comment spacing/placement.
         whitespace_deletions = before_segment.select(loop_while=sp.is_whitespace())
         return SegmentMoveContext(
-            anchor_segment, is_one_line, before_segment, whitespace_deletions
+            anchor_segment,
+            is_one_line,
+            before_segment,
+            whitespace_deletions,
+            first_code,
         )
 
     def _handle_semicolon(
@@ -229,6 +234,13 @@ class Rule_CV06(BaseRule):
         info = self._get_segment_move_context(
             target_segment, parent_segment, target_idx
         )
+        if info.first_code is None or self._is_segment_semicolon(info.first_code):
+            # This semicolon doesn't end a statement: nothing but whitespace
+            # and comments comes before it, or it repeats the semicolon before
+            # it. There's no statement to move it next to, and moving it can
+            # pull the next statement onto a line comment. ST12 handles
+            # repeated semicolons.
+            return None
         semicolon_newline = self.multiline_newline if not info.is_one_line else False
         self.logger.debug("Semicolon Newline: %s", semicolon_newline)
 
