@@ -217,6 +217,41 @@ test_fail_no_fix_implicit_column_references:
     FROM table_name
     GROUP BY 1, 2
 
+test_fail_no_fix_implicit_column_references_in_rollup:
+  # Moving b_field first would make ROLLUP group by the
+  # other target, which changes the subtotal rows.
+  fail_str: |
+    SELECT
+        DATE_TRUNC('DAY', end_time) AS time_day,
+        b_field,
+        SUM(c_field) AS c_total
+    FROM table_name
+    GROUP BY ROLLUP (1, 2)
+
+test_fail_no_fix_implicit_column_references_in_grouping_sets:
+  fail_str: |
+    SELECT
+        SUM(a_field) AS a_total,
+        b_field
+    FROM table_name
+    GROUP BY GROUPING SETS ((2), ())
+
+test_fail_fix_number_inside_rollup_expression:
+  # A number inside an expression is not a column reference,
+  # so the fix still applies.
+  fail_str: |
+    SELECT
+        SUM(a_field) AS a_total,
+        b_field
+    FROM table_name
+    GROUP BY ROLLUP (b_field, a_field + 1)
+  fix_str: |
+    SELECT
+        b_field,
+        SUM(a_field) AS a_total
+    FROM table_name
+    GROUP BY ROLLUP (b_field, a_field + 1)
+
 test_pass_cte_used_in_set:
   pass_str: |
     WITH T1 AS (

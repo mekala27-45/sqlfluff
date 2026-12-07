@@ -440,9 +440,33 @@ class Rule_ST06(BaseRule):
         _ignore_types: list[str] = ["withingroup_clause", "window_specification"]
         if not segment.is_type(*_ignore_types):  # Ignore Windowing clauses
             if segment.is_type("groupby_clause", "orderby_clause"):
-                for seg in segment.segments:
-                    if seg.is_type("numeric_literal"):
-                        yield segment
+                if cls._has_column_number(segment):
+                    yield segment
             else:
                 for seg in segment.segments:
                     yield from cls._implicit_column_references(seg)
+
+    @classmethod
+    def _has_column_number(cls, segment: BaseSegment) -> bool:
+        """Return whether a GROUP BY or ORDER BY item is a bare column number.
+
+        ROLLUP, CUBE and GROUPING SETS can refer to select targets by number
+        too, e.g. ``GROUP BY ROLLUP (1, 2)`` or ``GROUPING SETS ((1), ())``, so
+        look inside them and the brackets around their items. A number that is
+        part of a larger expression, like ``x + 1``, is not a column number.
+        """
+        for seg in segment.segments:
+            if seg.is_type("numeric_literal"):
+                return True
+            if seg.is_type(
+                "cube_rollup_clause",
+                "grouping_sets_clause",
+                "grouping_expression_list",
+                "bracketed",
+            ) or (
+                seg.is_type("expression")
+                and len([s for s in seg.segments if s.is_code]) == 1
+            ):
+                if cls._has_column_number(seg):
+                    return True
+        return False
