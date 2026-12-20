@@ -8515,17 +8515,21 @@ class NamedArgumentSegment(BaseSegment):
 class TableExpressionSegment(ansi.TableExpressionSegment):
     """The main table expression e.g. within a FROM clause.
 
-    Override from ANSI to allow optional WITH ORDINALITY clause
+    Override from ANSI to allow optional WITH ORDINALITY clause, and the
+    ONLY keyword or a trailing * on a table name.
+
+    https://www.postgresql.org/docs/current/sql-select.html#SQL-FROM
     """
 
     match_grammar: Matchable = OneOf(
         Ref("ValuesClauseSegment"),
         Ref("BareFunctionSegment"),
+        # Before FunctionSegment, so ONLY (tbl) is not read as a function call.
+        Ref("ExtendedTableReferenceGrammar"),
         Sequence(
             Ref("FunctionSegment"),
             Sequence("WITH", "ORDINALITY", optional=True),
         ),
-        Ref("TableReferenceSegment"),
         # Nested Selects
         Bracketed(Ref("SelectableGrammar")),
         Bracketed(Ref("MergeStatementSegment")),
