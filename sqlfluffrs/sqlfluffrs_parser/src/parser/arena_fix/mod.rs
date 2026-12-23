@@ -266,7 +266,9 @@ impl Fixer<'_> {
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
             match node {
-                WorkNode::Old(id) => advance_working_loc(loc, &self.arena.raw(*id)),
+                WorkNode::Old(id) => self
+                    .arena
+                    .for_each_leaf_raw(*id, &mut |raw| advance_working_loc(loc, raw)),
                 WorkNode::New { text, .. } => advance_working_loc(loc, text),
                 WorkNode::Container { children, .. } => stack.extend(children.iter().rev()),
             }
@@ -304,7 +306,7 @@ impl Fixer<'_> {
             };
             Token::for_validation(
                 raw,
-                self.arena.class_type(id),
+                self.arena.class_type(id).to_string(),
                 ct_set,
                 self.arena.instance_types_arc(id).as_ref().clone(),
                 self.arena.is_code(id),
@@ -397,7 +399,7 @@ impl Fixer<'_> {
         let content: Vec<&LeafRef<'_>> = leaves.iter().filter(|l| !is_meta(l)).collect();
         let Some(first) = content.iter().position(|l| is_code(l)) else {
             // Only non-code left: valid only if the class allows empty/non-code ends.
-            return if self.loose_ends.contains(&name) {
+            return if self.loose_ends.contains(name) {
                 Ok(true)
             } else {
                 Err(FallbackReason::ValidationDeclined)
@@ -418,7 +420,7 @@ impl Fixer<'_> {
         // `apply()` already bails out with `UnparsableRegion` if the container
         // or its descendants contain any unparsable segment, so
         // `has_opening_unparsables` is always false here.
-        match (self.validate)(&name, tokens, false) {
+        match (self.validate)(name, tokens, false) {
             Ok(Some(valid)) => Ok(valid),
             Ok(None) => Err(FallbackReason::ValidationDeclined),
             Err(err) => {
@@ -599,7 +601,9 @@ impl Fixer<'_> {
                         buf.extend(after);
                         requires_validate |= !validated;
                     } else {
-                        advance_working_loc(&mut loc, &arena.raw(child));
+                        arena.for_each_leaf_raw(child, &mut |raw| {
+                            advance_working_loc(&mut loc, raw)
+                        });
                         buf.push(WorkNode::Old(child));
                     }
                 }
@@ -615,7 +619,7 @@ impl Fixer<'_> {
         let class = arena
             .segment_class(id)
             .ok_or(FallbackReason::MissingSegmentClass)?;
-        if !self.loose_ends.contains(&class) {
+        if !self.loose_ends.contains(class) {
             let start = buf
                 .iter()
                 .position(|w| self.is_code_or_meta(w))
@@ -637,15 +641,13 @@ impl Fixer<'_> {
         };
         let mut validated = true;
         if requires_validate {
-            if arena.descendant_type_set(id).contains("unparsable")
-                || arena.is_type(id, "unparsable")
-            {
+            if arena.is_type(id, "unparsable") || arena.has_descendant_type(id, "unparsable") {
                 // Leave unparsable-section policy (`fix_even_unparsable`) to Python.
                 return Err(FallbackReason::UnparsableRegion);
             }
             // Mirror `fix.py:333`: only validate if the segment class defines
             // `match_grammar` (skip e.g. `BracketedSegment`).
-            if !self.no_match_grammar.contains(&class) {
+            if !self.no_match_grammar.contains(class) {
                 validated = self.validate_container(&rebuilt, cache)?;
             }
         }
@@ -674,7 +676,7 @@ impl Fixer<'_> {
             return Err(FallbackReason::UnconsumedFixes);
         }
         let mut loc = start_loc;
-        let mut dst = Arena::with_capacity(self.arena.len());
+        let mut dst = Arena::with_capacity_from(self.arena, self.arena.len());
         let mut plan = Plan::default();
         let new_root = self.emit_into(&rebuilt, &mut loc, &mut dst, &mut plan)?;
         dst.set_root(new_root);

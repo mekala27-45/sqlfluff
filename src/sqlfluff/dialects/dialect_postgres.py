@@ -1224,6 +1224,9 @@ postgres_dialect.replace(
     PreTableFunctionKeywordsGrammar=OneOf("LATERAL"),
     ConditionalCrossJoinKeywordsGrammar=Nothing(),
     UnconditionalCrossJoinKeywordsGrammar=Ref.keyword("CROSS"),
+    # PostgreSQL 14+ can name the join columns: `USING (id) AS j`.
+    # https://www.postgresql.org/docs/current/sql-select.html
+    JoinUsingAliasGrammar=Ref("AsAliasExpressionSegment"),
     SelectClauseTerminatorGrammar=OneOf(
         "INTO",
         Ref(
@@ -2142,7 +2145,10 @@ class AlterProcedureStatementSegment(BaseSegment):
 
 
 class OffsetClauseSegment(ansi.OffsetClauseSegment):
-    """A `OFFSET` clause like in `SELECT`."""
+    """A `OFFSET` clause like in `SELECT`.
+
+    https://www.postgresql.org/docs/current/sql-select.html#SQL-LIMIT
+    """
 
     type = "offset_clause"
     match_grammar: Matchable = Sequence(
@@ -2153,6 +2159,47 @@ class OffsetClauseSegment(ansi.OffsetClauseSegment):
             Ref("NumericLiteralSegment"),
             # An arbitrary expression
             Ref("ExpressionSegment"),
+        ),
+        OneOf("ROW", "ROWS", optional=True),
+        Dedent,
+    )
+
+
+class LimitClauseSegment(ansi.LimitClauseSegment):
+    """A `LIMIT` clause like in `SELECT`.
+
+    The `OFFSET` part takes an optional `ROW` or `ROWS`.
+    https://www.postgresql.org/docs/current/sql-select.html#SQL-LIMIT
+    """
+
+    match_grammar: Matchable = Sequence(
+        "LIMIT",
+        Indent,
+        OptionallyBracketed(
+            OneOf(
+                # Allow a number by itself OR
+                Ref("NumericLiteralSegment"),
+                # An arbitrary expression
+                Ref("ExpressionSegment"),
+                "ALL",
+            )
+        ),
+        OneOf(
+            Sequence(
+                "OFFSET",
+                OneOf(
+                    # Allow a number by itself OR
+                    Ref("NumericLiteralSegment"),
+                    # An arbitrary expression
+                    Ref("ExpressionSegment"),
+                ),
+                OneOf("ROW", "ROWS", optional=True),
+            ),
+            Sequence(
+                Ref("CommaSegment"),
+                Ref("NumericLiteralSegment"),
+            ),
+            optional=True,
         ),
         Dedent,
     )
@@ -7367,7 +7414,13 @@ class CopyStatementSegment(BaseSegment):
         Bracketed(
             Delimited(
                 AnySetOf(
-                    Sequence("FORMAT", Ref("SingleIdentifierGrammar")),
+                    Sequence(
+                        "FORMAT",
+                        OneOf(
+                            Ref("SingleIdentifierGrammar"),
+                            "BINARY",
+                        ),
+                    ),
                     Sequence("FREEZE", Ref("OptionBooleanGrammar", optional=True)),
                     Sequence("DELIMITER", Ref("QuotedLiteralSegment")),
                     Sequence("NULL", Ref("QuotedLiteralSegment")),
@@ -8524,8 +8577,13 @@ class TableExpressionSegment(ansi.TableExpressionSegment):
     match_grammar: Matchable = OneOf(
         Ref("ValuesClauseSegment"),
         Ref("BareFunctionSegment"),
-        # Before FunctionSegment, so ONLY (tbl) is not read as a function call.
-        Ref("ExtendedTableReferenceGrammar"),
+        # Match ONLY (t) before it can be read as a function call.
+        # `TABLE` is a reserved word in PostgreSQL, so `(TABLE t)` is a TABLE
+        # command, not a table named `table` with the alias `t`.
+        Ref(
+            "ExtendedTableReferenceGrammar",
+            exclude=Sequence("TABLE", Ref("SingleIdentifierGrammar")),
+        ),
         Sequence(
             Ref("FunctionSegment"),
             Sequence("WITH", "ORDINALITY", optional=True),
